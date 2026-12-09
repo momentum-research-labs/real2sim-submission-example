@@ -17,7 +17,7 @@ Import `Real2SimPipeline`, `PipelineInput`, `PipelineOutput` and `SceneFormat` f
 
 | Argument or result | What your implementation does |
 | --- | --- |
-| `inputs.episode` | Read the source recording. Directory inputs use DROID-style episode metadata in `episode.json` and recorded actions and state in `trajectory.h5`. The Panda10 reference uses a prepared episode archive. |
+| `inputs.episode` | Read the recorded episode: a directory with `episode.json`, `telemetry.parquet` and one video per camera, whatever format the recording arrived in. [Episode directory](EPISODE.md) lists every file, what it holds, and how the telemetry maps to the robot's joints. The Panda10 reference uses a prepared episode archive instead. |
 | `inputs.robot_urdf` | Read this robot description when supplied. Its default is `None`. |
 | `output_dir` | Write the scene and everything it needs under this empty directory. Keep the source recording and robot file read-only. |
 | `PipelineOutput` | Return the scene format and a path relative to `output_dir`, such as `PipelineOutput(SceneFormat.MJCF, Path("scene.xml"))`. The benchmark can move the directory before it opens the scene. Raise an exception if construction fails. |
