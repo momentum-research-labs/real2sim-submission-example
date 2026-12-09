@@ -8,6 +8,7 @@ from typing import Protocol, runtime_checkable
 import numpy as np
 
 from .pipeline import PipelineInput, PipelineOutput, Real2SimPipeline, SceneFormat
+from .requirements import Base, Compute, PipelineRequirements, load_requirements
 
 
 @dataclass(frozen=True)
