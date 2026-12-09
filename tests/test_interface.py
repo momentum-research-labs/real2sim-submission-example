@@ -15,7 +15,7 @@ class TestSliderPipeline(Real2SimPipeline):
 
     def build(self, inputs: PipelineInput, output_dir: Path) -> PipelineOutput:
         episode = json.loads((inputs.episode / "episode.json").read_text())
-        joint, = episode["joint_names"]
+        joint, = (joint["id"] for joint in episode["embodiment"]["joints"])
         axis = "1 0 0"
         if inputs.robot_urdf:
             robot_joint = ET.parse(inputs.robot_urdf).find("joint")
@@ -44,7 +44,12 @@ class InterfaceTest(unittest.TestCase):
             root = Path(tmp)
             episode = root / "episode"
             episode.mkdir()
-            (episode / "episode.json").write_text(json.dumps({"joint_names": ["rail"]}))
+            (episode / "episode.json").write_text(json.dumps({
+                "format": "momentum-real2sim-episode-v1", "instruction": None, "outcome": None,
+                "embodiment": {"id": "cart", "name": "Cart",
+                               "joints": [{"limb": "base", "id": "rail", "unit": "m"}],
+                               "cameras": [{"name": "exterior", "mount": "base"}]},
+                "telemetry": None, "cameras": {}}))
             robot = root / "robot.urdf"
             robot.write_text('<robot name="cart"><joint name="rail" type="prismatic"><axis xyz="0 1 0"/></joint></robot>')
             output = root / "output"
