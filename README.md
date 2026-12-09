@@ -62,6 +62,72 @@ result = RawAstra().build(inputs, output)
 print(result.resolve(output))
 ```
 
+## Declare what your pipeline needs
+
+Add a `[tool.real2sim]` table to your submission's `pyproject.toml`. The benchmark builds and runs your pipeline from it, and `submissions.load_requirements` checks it against the same rules.
+
+```toml
+[tool.real2sim]
+pipeline = "my_submission.pipeline:MyPipeline"
+base = "cuda12-python3.12"
+timeout_seconds = 7200
+network = true
+secrets = ["OPENAI_API_KEY"]
+
+[tool.real2sim.compute]
+gpu = true
+gpu_memory_gb = 16
+```
+
+| Key | What you declare |
+| --- | --- |
+| `pipeline` | The import path of your `Real2SimPipeline` class. Required. |
+| `base` | The image the benchmark builds yours on: `cpu-python3.12` or `cuda12-python3.12`. Both run Python 3.12 on Linux x86_64. Required. |
+| `timeout_seconds` | The longest one build may take. Required. |
+| `network` | Whether the build needs internet access, for example to call a model API. Defaults to `false`. |
+| `secrets` | Names of the environment variables your build reads credentials from. List names only, never values. Defaults to none. |
+| `compute.gpu` | Whether the build needs an NVIDIA GPU. Needs `base = "cuda12-python3.12"`. Defaults to `false`, CPU only. |
+| `compute.gpu_memory_gb` | The GPU memory the build needs, in gigabytes. Only with `gpu = true`. |
+
+The benchmark decides whether to grant each request. It maps your compute request to its own hardware, supplies only the secrets it agrees to provide, and may lower the time limit or decline the submission. Check your table locally:
+
+```sh
+python -c "from pathlib import Path; from submissions import load_requirements; print(load_requirements(Path('pyproject.toml')))"
+```
+
+## Package your submission
+
+Send one zip file with this layout:
+
+```
+my-submission.zip
+├── pyproject.toml        # your project, with the [tool.real2sim] table
+└── wheels/               # your package and every dependency, as wheels
+    ├── my_submission-0.1.0-py3-none-any.whl
+    ├── numpy-2.4.6-cp312-cp312-manylinux_2_28_x86_64.whl
+    └── ...
+```
+
+The benchmark builds your image without internet access. It starts from your `base` and runs only:
+
+```sh
+pip install --no-index --find-links wheels/ <your project name>
+```
+
+So `wheels/` must hold your own package and every package it depends on, built for Python 3.12 on Linux x86_64. Nothing is fetched or compiled during the build. On a Linux x86_64 machine with Python 3.12, you can produce the folder with:
+
+```sh
+pip wheel --wheel-dir wheels/ .
+```
+
+Then check that it installs on its own in a fresh environment:
+
+```sh
+python -m venv /tmp/check && /tmp/check/bin/pip install --no-index --find-links wheels/ my-submission
+```
+
+The zip must not contain absolute paths, `..` paths, or links. Model weights or other large files your pipeline loads belong inside your package or a dependency's wheel, not fetched at run time unless you declare `network = true`.
+
 ## Share your submission
 
-Send the benchmark team your repository URL, the commit to evaluate, and the import path of your class (for example, `my_submission.pipeline:MyPipeline`). Include the install command and any runtime or accelerator requirements so the team can reproduce the build. [Email the Real2Sim team](mailto:real2sim@momentumbots.io) · [Benchmark and submission contact](https://real2sim.bot/#contact)
+Send the benchmark team your zip. Its `[tool.real2sim]` table tells the team how to build and run your pipeline. [Email the Real2Sim team](mailto:real2sim@momentumbots.io) · [Benchmark and submission contact](https://real2sim.bot/#contact)
