@@ -1,7 +1,7 @@
 """What a pipeline needs to run: read from the [tool.real2sim] table of its pyproject.toml.
 
-The submitter declares these needs. The benchmark builds the image from the declared base and the
-submission's wheels, then decides whether to grant the rest: it maps the compute request to its own
+The submitter declares these needs. The benchmark runs the build on the declared base, with the
+submission's code and its locked dependencies installed, and decides whether to grant the rest: it maps the compute request to its own
 hardware, supplies only the secrets it agrees to, and may cap the time limit or refuse the submission.
 """
 from dataclasses import dataclass
@@ -17,7 +17,7 @@ _COMPUTE_FIELDS = {"gpu", "gpu_memory_gb"}
 
 
 class Base(StrEnum):
-    """The images a submission can be built on. Each has Python 3.12 on Linux x86_64."""
+    """The images a submission can run on. Each has Python 3.12 on Linux x86_64."""
 
     CPU = "cpu-python3.12"
     CUDA12 = "cuda12-python3.12"

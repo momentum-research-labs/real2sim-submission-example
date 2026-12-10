@@ -64,7 +64,7 @@ print(result.resolve(output))
 
 ## Declare what your pipeline needs
 
-Add a `[tool.real2sim]` table to your submission's `pyproject.toml`. The benchmark builds and runs your pipeline from it, and `submissions.load_requirements` checks it against the same rules.
+Add a `[tool.real2sim]` table to your submission's `pyproject.toml`. The benchmark runs your pipeline from it, and `submissions.load_requirements` checks it against the same rules.
 
 ```toml
 [tool.real2sim]
@@ -82,7 +82,7 @@ gpu_memory_gb = 16
 | Key | What you declare |
 | --- | --- |
 | `pipeline` | The import path of your `Real2SimPipeline` class. Required. |
-| `base` | The image the benchmark builds yours on: `cpu-python3.12` or `cuda12-python3.12`. Both run Python 3.12 on Linux x86_64. Required. |
+| `base` | The image the benchmark runs yours on: `cpu-python3.12` or `cuda12-python3.12`. Both run Python 3.12 on Linux x86_64. Required. |
 | `timeout_seconds` | The longest one build may take. Required. |
 | `network` | Whether the build needs internet access, for example to call a model API. Defaults to `false`. |
 | `secrets` | Names of the environment variables your build reads credentials from. List names only, never values. Defaults to none. |
@@ -95,39 +95,47 @@ The benchmark decides whether to grant each request. It maps your compute reques
 python -c "from pathlib import Path; from submissions import load_requirements; print(load_requirements(Path('pyproject.toml')))"
 ```
 
-## Package your submission
+## Send your project
 
-Send one zip file with this layout:
+Send your project's source folder, not built packages. The benchmark team reads your code before it runs, then packages it and every dependency for the runner. Lay the folder out like this:
 
 ```
-my-submission.zip
-├── pyproject.toml        # your project, with the [tool.real2sim] table
-└── wheels/               # your package and every dependency, as wheels
-    ├── my_submission-0.1.0-py3-none-any.whl
-    ├── numpy-2.4.6-cp312-cp312-manylinux_2_28_x86_64.whl
-    └── ...
+my-submission/
+├── pyproject.toml        # [project] name, version and dependencies, and the [tool.real2sim] table
+├── requirements.lock     # every dependency pinned to one version, with its hashes
+└── src/
+    └── my_submission/    # the package your `pipeline` import path names
+        ├── __init__.py
+        └── pipeline.py
 ```
 
-The benchmark builds your image without internet access. It starts from your `base` and runs only:
+The package can also sit at the top level, as `my_submission/`, instead of under `src/`. Keep everything your pipeline loads inside the package, such as prompts and small model files. A pipeline may fetch other files at run time only if it declares `network = true`.
+
+**Write the lock** with [uv](https://docs.astral.sh/uv/), from the folder:
 
 ```sh
-pip install --no-index --find-links wheels/ <your project name>
+uv pip compile pyproject.toml --python-version 3.12 --python-platform x86_64-manylinux_2_28 \
+    --generate-hashes --no-header -o requirements.lock
 ```
 
-So `wheels/` must hold your own package and every package it depends on, built for Python 3.12 on Linux x86_64. Nothing is fetched or compiled during the build. On a Linux x86_64 machine with Python 3.12, you can produce the folder with:
+This pins every dependency, including the ones your dependencies need, for the runner's Python 3.12 on Linux x86_64, wherever you run it. Run it again whenever you change `dependencies`.
 
-```sh
-pip wheel --wheel-dir wheels/ .
-```
+**What we accept:**
 
-Then check that it installs on its own in a fresh environment:
+- **Pure Python source in your package.** We build its wheel ourselves from your files, without running a build tool, so `setup.py` and `setup.cfg` are refused. So are compiled files (`.so`, `.pyd`, `.dylib`, `.dll`) and links, because we cannot read them.
+- **Dependencies from PyPI**, each pinned with `==` and hashed in the lock. They are downloaded as prebuilt wheels and checked against your hashes, so nothing is built from source. If you need compiled code, depend on a package that publishes Linux wheels on PyPI.
+- **This interface by its GitHub archive**, the one URL a lock may contain:
 
-```sh
-python -m venv /tmp/check && /tmp/check/bin/pip install --no-index --find-links wheels/ my-submission
-```
+  ```toml
+  dependencies = [
+      "real2sim-submission-example @ https://github.com/momentum-research-labs/real2sim-submission-example/archive/<commit>.tar.gz",
+  ]
+  ```
 
-The zip must not contain absolute paths, `..` paths, or links. Model weights or other large files your pipeline loads belong inside your package or a dependency's wheel, not fetched at run time unless you declare `network = true`.
+Ask the benchmark team which commit the runner uses, and pin that one.
+
+**How it runs.** The runner starts each build from your declared `base`, installs your packaged wheels with `pip install --no-index`, then calls your pipeline. Installing runs none of your code; your code first runs when the build starts. Packaging fails with a message naming the file or line to change.
 
 ## Share your submission
 
-Send the benchmark team your zip. Its `[tool.real2sim]` table tells the team how to build and run your pipeline. [Email the Real2Sim team](mailto:real2sim@momentumbots.io) · [Benchmark and submission contact](https://real2sim.bot/#contact)
+Send the benchmark team your project folder, as a zip or a link to its repository at a fixed commit. Its `[tool.real2sim]` table tells the team how to build and run your pipeline. [Email the Real2Sim team](mailto:real2sim@momentumbots.io) · [Benchmark and submission contact](https://real2sim.bot/#contact)
