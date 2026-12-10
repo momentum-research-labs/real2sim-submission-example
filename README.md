@@ -26,7 +26,7 @@ Choose the format your pipeline produces.
 
 | Format | What the benchmark opens |
 | --- | --- |
-| `SceneFormat.MJCF` | A self-contained MuJoCo XML file with named cameras and position actuators named after the recorded joints, in episode order. An optional `gripper_close` actuator comes last. |
+| `SceneFormat.MJCF` | A self-contained MuJoCo XML file with named cameras and position actuators named after the recorded joints, in episode order. Position actuators for the robot's other joints, each named after its joint, may follow. An optional `gripper_close` actuator comes last. |
 | `SceneFormat.PANDA10` | A native Panda10 candidate archive containing the reconstructed scene, its assets and episode data. RawAstra returns `candidate.tar.gz`. |
 | `SceneFormat.ADAPTER` | A file or directory your class reopens with `open_scene(entrypoint)`. The context manager yields a fresh simulation exposing `time_s`, `observe()`, `step(action, dt_s)` and `scoring_state()`. [Adapter and simulation types](submissions/__init__.py) |
 
