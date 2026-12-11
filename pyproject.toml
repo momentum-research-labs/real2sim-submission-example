@@ -12,6 +12,7 @@ dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
 astra = ["openai==3.7.0"]
+mujoco = ["mujoco>=3.3,<4"]
 test = ["mujoco>=3.3,<4", "openai==3.7.0", "httpx>=0.25,<1"]
 
 [tool.setuptools]
