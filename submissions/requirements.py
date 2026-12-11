@@ -13,7 +13,7 @@ import tomllib
 _IMPORT_PATH = re.compile(r"[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)*:[A-Za-z_][\w]*")
 _SECRET = re.compile(r"[A-Z_][A-Z0-9_]*")
 _FIELDS = {"pipeline", "base", "timeout_seconds", "network", "secrets", "compute"}
-_COMPUTE_FIELDS = {"gpu", "gpu_memory_gb"}
+_COMPUTE_FIELDS = {"gpu", "gpu_memory_gb", "graphics"}
 
 
 class Base(StrEnum):
@@ -25,14 +25,23 @@ class Base(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Compute:
-    """Hardware the build needs. With gpu false the build runs on CPU only."""
+    """Hardware the build needs. With gpu false the build runs on CPU only.
+
+    graphics asks for the GPU's graphics stack (Vulkan, EGL, OptiX) inside the job's container, as
+    ray-traced renderers need. It needs gpu true, and a GPU with ray-tracing cores, which limits how
+    much GPU memory the benchmark can grant with it."""
 
     gpu: bool = False
     gpu_memory_gb: int | None = None
+    graphics: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.gpu, bool):
             raise ValueError("compute.gpu must be true or false")
+        if not isinstance(self.graphics, bool):
+            raise ValueError("compute.graphics must be true or false")
+        if self.graphics and not self.gpu:
+            raise ValueError("compute.graphics needs compute.gpu = true")
         if self.gpu_memory_gb is not None:
             if not self.gpu:
                 raise ValueError("compute.gpu_memory_gb needs compute.gpu = true")

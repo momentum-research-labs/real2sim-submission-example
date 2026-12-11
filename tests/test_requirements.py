@@ -68,11 +68,18 @@ class RequirementsTest(unittest.TestCase):
 
     def test_rejected_compute(self):
         for compute in ("gpu_memory_gb = 16", "gpu = true\ngpu_memory_gb = 0",
-                        "gpu = true\ncores = 8", 'gpu = "yes"'):
+                        "gpu = true\ncores = 8", 'gpu = "yes"', "graphics = true",
+                        'gpu = true\ngraphics = "yes"'):
             with self.subTest(compute):
                 with self.assertRaises(ValueError):
                     load('[tool.real2sim]\npipeline = "pkg:P"\nbase = "cuda12-python3.12"\n'
                          f"timeout_seconds = 60\n[tool.real2sim.compute]\n{compute}\n")
+
+    def test_graphics_with_a_gpu(self):
+        requirements = load('[tool.real2sim]\npipeline = "pkg:P"\nbase = "cuda12-python3.12"\n'
+                            "timeout_seconds = 60\n[tool.real2sim.compute]\ngpu = true\ngraphics = true\n")
+        self.assertEqual(requirements.compute, Compute(gpu=True, graphics=True))
+        self.assertFalse(Compute(gpu=True).graphics)
 
     def test_gpu_needs_the_cuda_base(self):
         with self.assertRaises(ValueError):

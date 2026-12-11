@@ -104,6 +104,7 @@ gpu_memory_gb = 16
 | `secrets` | Names of the environment variables your build reads credentials from. List names only, never values. Defaults to none. |
 | `compute.gpu` | Whether the build needs an NVIDIA GPU. Needs `base = "cuda12-python3.12"`. Defaults to `false`, CPU only. |
 | `compute.gpu_memory_gb` | The GPU memory the build needs, in gigabytes. Only with `gpu = true`. |
+| `compute.graphics` | Whether the build needs the GPU's graphics stack (Vulkan, EGL, OptiX) in its container, as a ray-traced renderer does. Only with `gpu = true`. Defaults to `false`. |
 
 The benchmark decides whether to grant each request. It maps your compute request to its own hardware, supplies only the secrets it agrees to provide, and may lower the time limit or decline the submission. Check your table locally:
 
