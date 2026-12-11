@@ -21,6 +21,9 @@ class Base(StrEnum):
 
     CPU = "cpu-python3.12"
     CUDA12 = "cuda12-python3.12"
+    #: RoboSimStudio, installed with its own Python 3.12 environment, which a submission's
+    #: environment can import from. Needs compute.gpu = true.
+    ROBOSIMSTUDIO = "robosimstudio-python3.12"
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,8 +79,11 @@ class PipelineRequirements:
             raise ValueError("secrets must not repeat a name")
         if not isinstance(self.compute, Compute):
             raise ValueError("compute must be a Compute")
-        if self.compute.gpu and self.base != Base.CUDA12:
-            raise ValueError(f"compute.gpu = true needs base = \"{Base.CUDA12.value}\"")
+        if self.compute.gpu and self.base not in (Base.CUDA12, Base.ROBOSIMSTUDIO):
+            raise ValueError(f"compute.gpu = true needs base = \"{Base.CUDA12.value}\" "
+                             f"or \"{Base.ROBOSIMSTUDIO.value}\"")
+        if self.base == Base.ROBOSIMSTUDIO and not self.compute.gpu:
+            raise ValueError(f"base = \"{Base.ROBOSIMSTUDIO.value}\" needs compute.gpu = true")
 
     @classmethod
     def from_table(cls, table: dict) -> "PipelineRequirements":
