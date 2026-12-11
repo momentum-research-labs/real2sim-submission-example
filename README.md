@@ -26,9 +26,25 @@ Choose the format your pipeline produces.
 
 | Format | What the benchmark opens |
 | --- | --- |
-| `SceneFormat.MJCF` | A self-contained MuJoCo XML file with named cameras and position actuators named after the recorded joints, in episode order. Position actuators for the robot's other joints, each named after its joint, may follow. An optional `gripper_close` actuator comes last. |
+| `SceneFormat.MJCF` | A self-contained MuJoCo XML file, opened with our `MujocoSimulation` ([submissions/mjcf.py](submissions/mjcf.py)). It needs at least one named camera, and one `<position>` actuator per joint it drives, named after that joint (a hinge or slide joint, unit gear): the recorded joints first, in episode order, then position actuators for the robot's other joints, each named after its joint, may follow. An optional `gripper_close` actuator comes last. Every file it names must be inside `output_dir`. |
 | `SceneFormat.PANDA10` | A native Panda10 candidate archive containing the reconstructed scene, its assets and episode data. RawAstra returns `candidate.tar.gz`. |
-| `SceneFormat.ADAPTER` | A file or directory your class reopens with `open_scene(entrypoint)`. The context manager yields a fresh simulation exposing `time_s`, `observe()`, `step(action, dt_s)` and `scoring_state()`. [Adapter and simulation types](submissions/__init__.py) |
+| `SceneFormat.ADAPTER` | A scene in a simulator of your choosing: a file or directory your class reopens with `open_scene(entrypoint)`. The context manager yields a fresh `Simulation`. [Adapter and simulation types](submissions/__init__.py) |
+
+## Every scene opens as a Simulation
+
+The benchmark reaches a scene only through `Simulation` ([submissions/\_\_init\_\_.py](submissions/__init__.py)), whatever its format: `submissions.open_output(output, output_dir, pipeline)` opens an MJCF scene with `MujocoSimulation` and an adapter scene with your `open_scene`.
+
+| Member | What it gives |
+| --- | --- |
+| `joints` | The joints it drives, by name: the recorded joints first, in episode order, then any of the robot's other joints. |
+| `observe()` | An `Observation`: one `(height, width, 3)` uint8 image per named camera, one position per joint in `joints`, and gripper closure from 0 to 1. |
+| `step(action, dt_s)` | Advances `dt_s` seconds toward the `Action`'s targets. `joint_position` follows `joints`; a shorter one sets the first joints only, such as the recorded ones, and the rest hold their last target. |
+| `time_s` | Simulated seconds since the scene opened. |
+| `scoring_state()` | The physical state a task's evaluator measures, as JSON. |
+
+After your build returns, the benchmark checks the scene the same way for every format. It opens it; `joints` starts with the recorded joints in episode order and names each joint once; `observe()` gives at least one image, all as above, and finite joint positions; holding the observed positions for 200 steps of 0.02 s keeps every observation finite and advances `time_s`; and `scoring_state()` is JSON without NaN or infinity. Opening an adapter scene runs your code, so the check runs in your pipeline's environment.
+
+`MujocoSimulation` needs MuJoCo. A pipeline that returns MJCF depends on this package with its `mujoco` extra, `real2sim-submission-example[mujoco] @ …`; one for another simulator leaves it out.
 
 ## Try the interface locally
 
