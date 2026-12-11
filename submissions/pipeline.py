@@ -19,6 +19,7 @@ class SceneFormat(StrEnum):
     PANDA10 = "panda10"
     MJCF = "mjcf"
     ADAPTER = "adapter"
+    ROBOSIMSTUDIO = "robosimstudio"
 
 
 @dataclass(frozen=True, slots=True)

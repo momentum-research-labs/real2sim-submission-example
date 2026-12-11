@@ -81,6 +81,13 @@ class RequirementsTest(unittest.TestCase):
         self.assertEqual(requirements.compute, Compute(gpu=True, graphics=True))
         self.assertFalse(Compute(gpu=True).graphics)
 
+    def test_the_robosimstudio_base_needs_a_gpu(self):
+        head = '[tool.real2sim]\npipeline = "pkg:P"\nbase = "robosimstudio-python3.12"\ntimeout_seconds = 60\n'
+        with self.assertRaises(ValueError):
+            load(head)
+        requirements = load(head + "[tool.real2sim.compute]\ngpu = true\ngraphics = true\n")
+        self.assertEqual(requirements.base, Base.ROBOSIMSTUDIO)
+
     def test_gpu_needs_the_cuda_base(self):
         with self.assertRaises(ValueError):
             load('[tool.real2sim]\npipeline = "pkg:P"\nbase = "cpu-python3.12"\n'

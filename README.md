@@ -27,12 +27,13 @@ Choose the format your pipeline produces.
 | Format | What the benchmark opens |
 | --- | --- |
 | `SceneFormat.MJCF` | A self-contained MuJoCo XML file, opened with our `MujocoSimulation` ([submissions/mjcf.py](submissions/mjcf.py)). It needs at least one named camera, and one `<position>` actuator per joint it drives, named after that joint (a hinge or slide joint, unit gear): the recorded joints first, in episode order, then position actuators for the robot's other joints, each named after its joint, may follow. An optional `gripper_close` actuator comes last. Every file it names must be inside `output_dir`. |
+| `SceneFormat.ROBOSIMSTUDIO` | A [RoboSimStudio](https://github.com/robosimstudio/robosimstudio) `scene.py` that binds `scene` (an `rss.Scene`) or a built `sim`, as RoboSimStudio's live page expects, with its assets and helper modules beside it. Opened with our `RoboSimStudioSimulation` ([submissions/robosimstudio.py](submissions/robosimstudio.py)): it drives the robot's arm joints, in the order an optional `JOINTS` list gives (the recorded joints first), its first gripper, and renders every camera the scene declares. Needs `base = "robosimstudio-python3.12"`. |
 | `SceneFormat.PANDA10` | A native Panda10 candidate archive containing the reconstructed scene, its assets and episode data. RawAstra returns `candidate.tar.gz`. |
 | `SceneFormat.ADAPTER` | A scene in a simulator of your choosing: a file or directory your class reopens with `open_scene(entrypoint)`. The context manager yields a fresh `Simulation`. [Adapter and simulation types](submissions/__init__.py) |
 
 ## Every scene opens as a Simulation
 
-The benchmark reaches a scene only through `Simulation` ([submissions/\_\_init\_\_.py](submissions/__init__.py)), whatever its format: `submissions.open_output(output, output_dir, pipeline)` opens an MJCF scene with `MujocoSimulation` and an adapter scene with your `open_scene`.
+The benchmark reaches a scene only through `Simulation` ([submissions/\_\_init\_\_.py](submissions/__init__.py)), whatever its format: `submissions.open_output(output, output_dir, pipeline)` opens an MJCF scene with `MujocoSimulation`, a RoboSimStudio scene with `RoboSimStudioSimulation`, and an adapter scene with your `open_scene`.
 
 | Member | What it gives |
 | --- | --- |
@@ -98,11 +99,11 @@ gpu_memory_gb = 16
 | Key | What you declare |
 | --- | --- |
 | `pipeline` | The import path of your `Real2SimPipeline` class. Required. |
-| `base` | The image the benchmark runs yours on: `cpu-python3.12` or `cuda12-python3.12`. Both run Python 3.12 on Linux x86_64. Required. |
+| `base` | The image the benchmark runs yours on: `cpu-python3.12`, `cuda12-python3.12`, or `robosimstudio-python3.12` (RoboSimStudio installed; your environment can import it, and it needs `compute.gpu = true`). All run Python 3.12 on Linux x86_64. Required. |
 | `timeout_seconds` | The longest one build may take. Required. |
 | `network` | Whether the build needs internet access, for example to call a model API. Defaults to `false`. |
 | `secrets` | Names of the environment variables your build reads credentials from. List names only, never values. Defaults to none. |
-| `compute.gpu` | Whether the build needs an NVIDIA GPU. Needs `base = "cuda12-python3.12"`. Defaults to `false`, CPU only. |
+| `compute.gpu` | Whether the build needs an NVIDIA GPU. Needs `base = "cuda12-python3.12"` or `"robosimstudio-python3.12"`. Defaults to `false`, CPU only. |
 | `compute.gpu_memory_gb` | The GPU memory the build needs, in gigabytes. Only with `gpu = true`. |
 | `compute.graphics` | Whether the build needs the GPU's graphics stack (Vulkan, EGL, OptiX) in its container, as a ray-traced renderer does. Only with `gpu = true`. Defaults to `false`. |
 
