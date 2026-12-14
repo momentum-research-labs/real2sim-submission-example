@@ -33,6 +33,13 @@ import numpy as np
 from . import Action, Observation
 
 
+def _host(array) -> np.ndarray:
+    """A RoboSimStudio array on the host. Newton's model and state arrays are Warp arrays, which
+    live on the GPU and refuse ``np.asarray`` (it falls back to indexing them item by item);
+    ``.numpy()`` copies them to the host."""
+    return np.asarray(array.numpy() if hasattr(array, "numpy") else array)
+
+
 def _short(label: str) -> str:
     return str(label).rsplit("/", 1)[-1]
 
@@ -43,7 +50,7 @@ class RoboSimStudioSimulation:
     def __init__(self, sim, joints: list[str] | None = None):
         self.sim = sim
         model = sim.model
-        starts = [int(s) for s in np.asarray(model.joint_q_start).tolist()]
+        starts = [int(s) for s in _host(model.joint_q_start).tolist()]
         label_of = {start: _short(label) for start, label in zip(starts, model.joint_label)}
         iks = dict(sim.scene.embodiment.iks) if sim.scene.embodiment else {}
         self._arms = []          # (ik, for each of its coordinates the index into joints, or None)
@@ -77,7 +84,7 @@ class RoboSimStudioSimulation:
         if not self._cameras:
             raise ValueError("the scene has no camera")
         sim.sync()
-        q = np.asarray(sim.state.joint_q.numpy(), dtype=float)
+        q = _host(sim.state.joint_q).astype(float)
         self._targets = q[self._coords].copy()
         self._held = {id(ik): q[list(ik.arm_coords)].copy() for ik, _ in self._arms}
         self._period = None
@@ -92,7 +99,7 @@ class RoboSimStudioSimulation:
 
     def _positions(self) -> list[float]:
         self.sim.sync()
-        return np.asarray(self.sim.state.joint_q.numpy(), dtype=float)[self._coords].tolist()
+        return _host(self.sim.state.joint_q).astype(float)[self._coords].tolist()
 
     def _gripper_close(self) -> float:
         if self._gripper is None:
@@ -134,7 +141,7 @@ class RoboSimStudioSimulation:
 
     def scoring_state(self) -> dict:
         self.sim.sync()
-        poses = np.asarray(self.sim.state.body_q.numpy(), dtype=float).reshape(-1, 7)
+        poses = _host(self.sim.state.body_q).astype(float).reshape(-1, 7)
         bodies = {_short(label): poses[i].tolist()
                   for i, label in enumerate(self.sim.model.body_label) if label}
         return {"poses_xyzw": bodies, "joint_position": self._positions(),
