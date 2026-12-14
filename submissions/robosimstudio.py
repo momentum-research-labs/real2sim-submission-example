@@ -1,8 +1,8 @@
 """``SceneFormat.ROBOSIMSTUDIO`` opened as a ``Simulation``: a RoboSimStudio ``scene.py``.
 
 RoboSimStudio (https://github.com/robosimstudio/robosimstudio, Apache-2.0) is not a dependency of
-this package: it is installed in the ``robosimstudio-python3.12`` base, and this module only calls
-what the scene file gives it.
+this package: a submission that builds RoboSimStudio scenes locks it as one of its own, and this
+module only calls what the scene file gives it.
 
 The entrypoint is a ``scene.py`` that follows RoboSimStudio's live-page contract: when it has run,
 ``scene`` is an ``rss.Scene``, built here with ``scene.build(control_mode="joint_position",
