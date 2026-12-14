@@ -14,15 +14,20 @@ import numpy as np
 
 
 class Array:
-    def __init__(self, values):
-        self.values = np.asarray(values, dtype=float)
+    """Like a Warp array on the GPU: no item indexing, so np.asarray fails; .numpy() copies."""
+    def __init__(self, values, dtype=float):
+        self.values = np.asarray(values, dtype=dtype)
     def numpy(self):
-        return self.values
+        return self.values.copy()
+    def __len__(self):
+        return len(self.values)
+    def __getitem__(self, index):
+        raise RuntimeError("Item indexing is not supported on wp.array objects")
 
 class Model:
     # A free base (7 coordinates), two arm joints, one finger.
     joint_label = ["robot/base", "robot/shoulder", "robot/elbow", "robot/finger"]
-    joint_q_start = [0, 7, 8, 9]
+    joint_q_start = Array([0, 7, 8, 9], dtype=np.int32)
     body_label = ["robot/base", "robot/upper", "", "cube"]
 
 class Ik:
