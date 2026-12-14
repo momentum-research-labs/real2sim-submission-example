@@ -73,7 +73,7 @@ def open_output(output: PipelineOutput, output_dir: Path,
                 pipeline: object | None = None) -> AbstractContextManager[Simulation]:
     """Open a built scene as a ``Simulation``, whatever its format: ``MJCF`` with
     ``MujocoSimulation`` (needs this package's ``mujoco`` extra), ``ROBOSIMSTUDIO`` with
-    ``RoboSimStudioSimulation`` (needs RoboSimStudio, as its base provides), ``ADAPTER`` with the pipeline's
+    ``RoboSimStudioSimulation`` (needs RoboSimStudio, which the submission installs), ``ADAPTER`` with the pipeline's
     own ``open_scene``. Raises ``ValueError`` for a format that does not open this way."""
     entrypoint = output.resolve(output_dir)
     if output.format == SceneFormat.MJCF:

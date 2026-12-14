@@ -21,8 +21,8 @@ class Base(StrEnum):
 
     CPU = "cpu-python3.12"
     CUDA12 = "cuda12-python3.12"
-    #: RoboSimStudio, installed with its own Python 3.12 environment, which a submission's
-    #: environment can import from. Needs compute.gpu = true.
+    #: The CUDA base and a GPU renderer's system libraries (Vulkan, GLVND, X11), for RoboSimStudio,
+    #: which the submission locks and ships like any dependency. Needs compute.gpu = true.
     ROBOSIMSTUDIO = "robosimstudio-python3.12"
 
 
