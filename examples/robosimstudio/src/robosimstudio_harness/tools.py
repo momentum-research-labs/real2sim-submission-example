@@ -6,11 +6,15 @@
   The pictures it writes come back as images.
 - ``check_scene`` and ``finish``: the structural check, run inside the page's process on the page's
   own scene (:meth:`RoboSimStudioTools.contract_check`).
+
+When a command fails because the page's process can no longer use the GPU, or has gone, the page is
+restarted (:data:`PAGE_BROKEN`, :data:`MAX_PAGE_RESTARTS`) and the result tells the model.
 """
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from submissions.contract import ContractError, judge
@@ -34,6 +38,29 @@ MAX_CTL_IMAGES = 4
 MAX_IMAGE_BYTES = 8_000_000
 
 _PICTURE = re.compile(r"[^\s'\",()]+\.(?:png|jpe?g)")
+
+#: What a failed command prints when the page's process can no longer use the GPU, or has gone. A
+#: CUDA error such as an illegal memory access breaks the process's CUDA context for good: every
+#: later GPU call in it fails, often as "Failed to allocate … on device 'cuda:0'", and only a new
+#: process recovers. Two 40-turn runs spent their last turns on such a page (job-7abc8882812e,
+#: job-18fd9c21158e).
+PAGE_BROKEN = re.compile(r"CUDA error|illegal memory access|Failed to allocate .* on device|ctl: no server at")
+_GPU_FAULT = re.compile(r"CUDA error|illegal memory access")
+#: Restarts in one build. A scene that breaks the page every time it loads stops being restarted.
+MAX_PAGE_RESTARTS = 3
+#: Told to the model after a GPU fault. RoboSimStudio sizes MuJoCo-Warp's contact and constraint
+#: buffers (``nconmax``, ``njmax``) at 2048 because "an overflow escalates into an illegal memory
+#: access" (``robosimstudio.engines.newton``); ``rss.MUJOCO_500HZ`` sets both to 512.
+CONTACT_BUFFERS = (
+    "An illegal memory access in the physics step is most often MuJoCo-Warp overflowing its contact "
+    "or constraint buffers. rss.MUJOCO_500HZ sizes them at 512 (nconmax and njmax; RoboSimStudio's "
+    "own default is 2048). If the scene uses it, raise both, for example "
+    "physics=rss.MUJOCO_500HZ.with_backend(\"*\", rss.backend(\"mujoco\", nconmax=4096, njmax=4096, "
+    "enable_multiccd=True)), keep the objects the robot does not handle fixed, and start the robot "
+    "clear of the table and the objects.")
+#: Restarts the page: ``ctl quit`` (or stopping its processes), then ``ctl up``. Returns ``up``'s
+#: exit code (None when it timed out) and what it printed.
+RestartPage = Callable[[], tuple[int | None, str]]
 
 TOOLS = [
     function_spec("list_files", "List the files in the folder.", {}),
@@ -70,9 +97,31 @@ class RoboSimStudioTools(FolderTools):
 
     read_only = (ROBOT, REF)
 
-    def __init__(self, output_dir: Path, episode: Episode, run_ctl: RunCtl):
+    def __init__(self, output_dir: Path, episode: Episode, run_ctl: RunCtl,
+                 restart_page: RestartPage | None = None):
         super().__init__(output_dir, episode)
         self.run_ctl = run_ctl
+        self.restart_page = restart_page
+        self.page_restarts = 0
+
+    def restart_if_broken(self, code: int | None, text: str) -> str | None:
+        """When a command failed because the page's process is broken (:data:`PAGE_BROKEN`),
+        restart the page and return what to tell the model; None otherwise. After
+        :data:`MAX_PAGE_RESTARTS` restarts the page is left as it is, and the model is told so."""
+        if code == 0 or self.restart_page is None or not PAGE_BROKEN.search(text):
+            return None
+        if self.page_restarts >= MAX_PAGE_RESTARTS:
+            return (f"The live page is broken and was already restarted {MAX_PAGE_RESTARTS} times in "
+                    "this build, so it is not restarted again: ctl and check_scene will keep failing.")
+        self.page_restarts += 1
+        up_code, up_text = self.restart_page()
+        told = (f"The live page's process was broken, so it was restarted (restart {self.page_restarts} "
+                f"of {MAX_PAGE_RESTARTS}): ctl up exited {up_code}"
+                + ("" if up_code == 0 else f": {tail(up_text, 600)}")
+                + f". Your files are unchanged; the new page loads {SCENE} as it is now.")
+        if _GPU_FAULT.search(text):
+            told += " " + CONTACT_BUFFERS
+        return told
 
     def contract_check(self) -> dict:
         """The structural check, run on the live page: the page rebuilds ``scene.py``, then the
@@ -86,14 +135,16 @@ class RoboSimStudioTools(FolderTools):
         the page is stopped, still opens the file from scratch."""
         code, text = self.run_ctl(["reload"], CTL_TIMEOUT_S)
         if code != 0:
-            raise ContractError(f"the scene did not open: {tail(text)}")
+            raise ContractError(_with_note(f"the scene did not open: {tail(text)}",
+                                           self.restart_if_broken(code, text)))
         try:
             code, text = self.run_ctl(["eval", PROBE_ON_PAGE], CTL_TIMEOUT_S)
         finally:
             self.run_ctl(["reset"], CTL_TIMEOUT_S)
         found = _REPORT.search(text)
         if code != 0 or found is None:
-            raise ContractError(f"the check could not run on the live page: {tail(text)}")
+            raise ContractError(_with_note(f"the check could not run on the live page: {tail(text)}",
+                                           self.restart_if_broken(code, text)))
         return judge(json.loads(found.group(1)), joint_names=self.joint_names)
 
     def _pictures(self, text: str) -> Images:
@@ -125,9 +176,16 @@ class RoboSimStudioTools(FolderTools):
             result["output"] = text[:half] + f"\n… {len(text) - MAX_CTL_OUTPUT:,} characters cut …\n" + text[-half:]
         else:
             result["output"] = text
+        note = self.restart_if_broken(code, text)
+        if note:
+            result["page"] = note
         return result, self._pictures(text)
 
     def run(self, name: str, arguments: dict) -> tuple[dict, Images]:
         if name == "ctl":
             return self.ctl(list(arguments["args"]))
         return super().run(name, arguments)
+
+
+def _with_note(message: str, note: str | None) -> str:
+    return message if note is None else f"{message}\n{note}"

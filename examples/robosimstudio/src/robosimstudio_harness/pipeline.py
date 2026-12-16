@@ -13,7 +13,8 @@ progress lines and ``build_log.json`` as the minimal harness) with RoboSimStudio
    ``ctl`` tool: snapshots, comparisons with stills of the recording (``ref frames``), the gate
    (``check``), and Python against the live scene (``eval``). It sees the pictures they write.
 4. ``check_scene`` is the structural check on the scene, as the job checks it; ``finish`` ends the
-   build once it passes. The page is stopped (``ctl quit``) whenever the loop ends.
+   build once it passes. A page whose process breaks is restarted (:mod:`.tools`), and the page
+   is stopped (``ctl quit``) whenever the loop ends.
 
 The model's instructions carry RoboSimStudio's ``AGENTS.md``, its ``real-to-sim`` skill and the
 live page's ``REFERENCE.md``, vendored unchanged in ``docs/`` (Apache-2.0).
@@ -35,7 +36,7 @@ from submissions.harness.prompt import first_message
 
 from . import live_page
 from .live_page import CTL_TIMEOUT_S, RUN
-from .tools import MAX_CTL_OUTPUT, REF, ROBOT, SCENE, TOOLS, RoboSimStudioTools
+from .tools import MAX_CTL_OUTPUT, MAX_PAGE_RESTARTS, REF, ROBOT, SCENE, TOOLS, RoboSimStudioTools
 
 DOCS = Path(__file__).with_name("docs")
 #: The environment variable RoboSimStudio reads to choose its renderer, before it looks at the
@@ -89,6 +90,8 @@ Requirements:
 
 Work with the tools:
 - write_file {SCENE}; the page rebuilds it. ctl ["status"] shows the last error.
+- If the page's process breaks (a CUDA error, or the page is gone), the harness restarts it, up to
+  {MAX_PAGE_RESTARTS} times; the tool's result says so and what to change.
 - ctl ["ref", "frames", "{REF}/<camera>.<ext>", ...] for stills of the recording, then
   ctl ["snapshot", "--camera", "<camera>", "--beside", "{REF}/<still>"], "compare" and
   "check" to measure the scene against them. The pictures they write come back to you as images.
@@ -176,9 +179,18 @@ class RoboSimStudioPipeline(Real2SimPipeline):
         def ctl(args: list[str], timeout_s: float) -> tuple[int | None, str]:
             return self.run_ctl(args, output_dir, timeout_s)
 
-        tools = RoboSimStudioTools(output_dir, episode, ctl)
+        def start_page() -> tuple[int | None, str]:
+            return ctl(["up", "--scene", str(output_dir / SCENE), "--hold"], CTL_TIMEOUT_S)
+
+        def restart_page() -> tuple[int | None, str]:
+            live_page.stop(ctl, output_dir, self.progress)
+            code, text = start_page()
+            self.progress(f"live page: restarted, ctl up exited {code}")
+            return code, text
+
+        tools = RoboSimStudioTools(output_dir, episode, ctl, restart_page)
         try:
-            code, text = ctl(["up", "--scene", str(output_dir / SCENE), "--hold"], CTL_TIMEOUT_S)
+            code, text = start_page()
             self.progress(f"live page: ctl up exited {code}")
             self.page_started(code, text)
             prompt = first_message(Path(inputs.robot_urdf), output_dir / ROBOT, episode, self.limits,
