@@ -2,7 +2,53 @@
 
 A Real2Sim pipeline turns a recorded robot episode and an optional robot URDF into a runnable simulation. The benchmark opens that simulation twice. Open-loop evaluation replays the recorded actions. Closed-loop evaluation runs a fixed policy against the simulated camera images and robot state.
 
-Use this template to create your submission repository. You may copy and adapt this example for your Real2Sim submission. [Class interface](submissions/pipeline.py) · [Panda10 RawAstra example](submission_example/raw_astra.py)
+Use this template to create your submission repository. You may copy and adapt this example for your Real2Sim submission. [Class interface](submissions/pipeline.py) · [Worked examples](#worked-examples) · [Panda10 RawAstra example](submission_example/raw_astra.py)
+
+## What you provide
+
+A submission is a project folder with three things in it. The [worked examples](#worked-examples) have all three.
+
+1. **Your pipeline**: a `Real2SimPipeline` subclass whose `build` turns an episode into a scene ([Implement one method](#implement-one-method)). `pipeline` in your `[tool.real2sim]` table names it.
+2. **A `Simulation` for your simulator**, unless one we ship opens your scene. Every scene is reached only through `Simulation` ([Every scene opens as a Simulation](#every-scene-opens-as-a-simulation)). We ship `MujocoSimulation` for `SceneFormat.MJCF` and `RoboSimStudioSimulation` for `SceneFormat.ROBOSIMSTUDIO`. For any other simulator, return `SceneFormat.ADAPTER` and give your pipeline an `open_scene(entrypoint)` that yields your own `Simulation`.
+3. **Your dependencies**: `pyproject.toml` with its `[project]` dependencies and the [`[tool.real2sim]` table](#declare-what-your-pipeline-needs), and `requirements.lock`, every dependency pinned with `==` and its hashes ([Send your project](#send-your-project)).
+
+How we turn those into what runs:
+
+1. **Package.** `python -m submissions.package` writes your package's own wheel from its source files, without running a build tool. It downloads every locked dependency that has a Linux x86_64 wheel for CPython 3.12, checked against your hashes. A dependency that publishes only source, or that you lock from git at a commit, is built into a wheel in a `manylinux_2_28` container with its network off. The result is one zip: your `pyproject.toml`, `requirements.txt` (each wheel and its sha256), `built.json` (what was built from source) and `wheels/`.
+2. **Start from a clean base.** The job starts the public image of your declared `base`, pinned by digest, and runs that base's setup ([Bases](#bases)). Nothing of yours is in the image.
+3. **Install.** The job installs the zip's wheels offline with `pip install --require-hashes`, then runs `pip check`. Installing runs none of your code.
+4. **Build and check.** The job constructs your pipeline with no arguments and calls `build`. It then opens the scene as a `Simulation` and runs the structural check ([`submissions.contract`](submissions/contract.py)).
+
+You can do the first and third steps yourself: [Package and check it yourself](#package-and-check-it-yourself).
+
+## Worked examples
+
+Two complete submissions, each a project folder laid out exactly as yours would be. In each one, a model builds the scene with tools, in a loop. They are the harnesses the benchmark team runs.
+
+| Example | Scene | Base | What it shows |
+| --- | --- | --- | --- |
+| [`examples/minimal-mujoco`](examples/minimal-mujoco) | `SceneFormat.MJCF` | `cpu-python3.12` | A model converts the URDF to MuJoCo and writes `scene.xml`. It renders the scene and compares it with the recording: frames side by side, and each joint's tracking error. `python -m minimal_mujoco.side_by_side` writes a video of a built scene beside the recording. |
+| [`examples/robosimstudio`](examples/robosimstudio) | `SceneFormat.ROBOSIMSTUDIO` | `robosimstudio-python3.12`, GPU | A model edits a RoboSimStudio `scene.py` on RoboSimStudio's live page and runs its `ctl` commands. RoboSimStudio is locked from git at a commit. The scene renders with the tiled renderer unless `ROBOSIMSTUDIO_RENDERER` names another. `ScriptedRoboSimStudioPipeline` replaces the model with a fixed list of tool calls: a few minutes of GPU, no tokens, run before a full build. |
+
+Both are built from parts in this package that you can reuse:
+
+- [`submissions.episode`](submissions/episode.py): reads the [episode directory](EPISODE.md) and each joint's recorded positions, in episode order.
+- [`submissions.contract`](submissions/contract.py): the structural check. A harness runs it on its own scene while it builds.
+- [`submissions.harness`](submissions/harness/__init__.py): the parts of a model-driven harness.
+  - `run_tool_loop` takes a model and a tool set, and knows nothing about the simulator.
+  - `FolderTools` holds the file tools plus `check_scene` and `finish`; your simulator's tools extend it.
+  - `ScriptedModel` plays a fixed list of tool calls in place of a model.
+  - There are also helpers for the first message, ffmpeg and PNG.
+
+The examples pin this interface by its archive at an earlier commit, the newest one with these parts: a commit cannot pin itself. `python examples/repin.py <commit> <archive sha256>` moves both examples to another commit. Package either one from its folder:
+
+```sh
+cd examples/minimal-mujoco
+python -m submissions.package --project . --out minimal-mujoco.zip
+python -m submissions.check minimal-mujoco.zip
+```
+
+The tests run both examples on CPU, with fake models and a stand-in for RoboSimStudio (`tests/test_example_*.py`).
 
 ## Implement one method
 
@@ -58,7 +104,7 @@ python -m pip install '.[test]'
 python -m unittest discover -s tests -v
 ```
 
-The tests run on CPU without API credentials. One builds a synthetic MuJoCo scene, moves the output directory, then drives the joint with recorded targets and with feedback from its simulated position. Another exercises RawAstra with local model and workspace responses, with and without a robot URDF.
+With uv: `uv run --frozen --extra test python -m unittest discover -s tests`. The tests run on CPU without API credentials. One builds a synthetic MuJoCo scene, moves the output directory, then drives the joint with recorded targets and with feedback from its simulated position. Another exercises RawAstra with local model and workspace responses, with and without a robot URDF.
 
 ## The RawAstra reference
 

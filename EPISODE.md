@@ -14,6 +14,9 @@ episode/
 Open `episode.json` first: it names every other file, so read paths from it rather than assuming
 them. Every path in it is relative to the episode directory and stays inside it.
 
+[`submissions.episode`](submissions/episode.py) reads this directory, and the
+[worked examples](README.md#worked-examples) use it.
+
 ## `episode.json`
 
 ```json

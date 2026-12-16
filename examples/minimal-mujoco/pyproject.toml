@@ -1,0 +1,31 @@
+# The minimal harness as a submission project: a model builds a MuJoCo scene with tools.
+# Package it as any submission is packaged, from this folder:
+#
+#   python -m submissions.package --project . --out minimal-mujoco.zip
+#
+# imageio-ffmpeg carries the ffmpeg binary the harness reads camera frames with; the base images
+# have none. The interface is pinned by its archive at a commit that already has
+# submissions.harness, which is never the commit this file is in. After changing a dependency or
+# the pin, refresh the lock from this folder:
+#
+#   uv pip compile pyproject.toml --python-version 3.12 --python-platform x86_64-manylinux_2_28 \
+#       --generate-hashes --no-header -o requirements.lock
+[project]
+name = "real2sim-minimal-mujoco"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "mujoco==3.17.0",
+    "openai==3.7.0",
+    "numpy==2.4.6",
+    "pyarrow==25.0.1",
+    "imageio-ffmpeg==0.8.2",
+    "real2sim-submission-example[mujoco] @ https://github.com/momentum-research-labs/real2sim-submission-example/archive/539032da19d42e1ff77886a7f61100843ae4e4f9.tar.gz",
+]
+
+[tool.real2sim]
+pipeline = "minimal_mujoco.pipeline:MinimalMujocoPipeline"
+base = "cpu-python3.12"
+timeout_seconds = 7200
+network = true
+secrets = ["OPENAI_API_KEY"]

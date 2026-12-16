@@ -1,0 +1,51 @@
+# The RoboSimStudio harness as a submission project: a model rebuilds the recorded scene in
+# RoboSimStudio, on its live page. Package it from this folder:
+#
+#   python -m submissions.package --project . --out robosimstudio.zip
+#
+# For a scripted tool run (no model, no OPENAI_API_KEY), package it with `pipeline` set to
+# "robosimstudio_harness.scripted:ScriptedRoboSimStudioPipeline" and `secrets = []`.
+#
+# RoboSimStudio is a dependency like any other, from its repository at a commit (with its rtx extra:
+# the OVRTX renderer from NVIDIA's index); its pyroki and jaxls come from git too, at the commits the
+# lock records. ovstage is listed here because RoboSimStudio's rtx extra leaves it out: it pins
+# ovrtx 0.4, and Newton's ViewerRTX needs ovstage for any ovrtx from 0.4 on (Newton's own rtx extra
+# lists it). Without it the renderer imports ovrtx, which builds CUDA state, and then fails, leaving
+# the page's CUDA context unusable for the rest of the run. The harness renders with the tiled
+# renderer by default all the same (robosimstudio_harness.pipeline.RENDERER). The
+# robosimstudio-python3.12 base holds only the system libraries a renderer opens.
+#
+# numpy is pinned at RoboSimStudio's lock for that commit. The interface is pinned by its archive,
+# without the mujoco extra, at a commit that already has submissions.harness. Refresh the lock from
+# this folder:
+#
+#   uv pip compile pyproject.toml --python-version 3.12 --python-platform x86_64-manylinux_2_35 \
+#       --generate-hashes --no-header --extra-index-url https://pypi.nvidia.com -o requirements.lock
+#
+# NVIDIA's index is searched first, which keeps ovrtx from PyPI's same-named source archive
+# (--refresh-package ovrtx if uv kept PyPI's answer from an earlier run).
+[project]
+name = "real2sim-robosimstudio"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "robosimstudio[rtx] @ git+https://github.com/robosimstudio/robosimstudio@73739abe212f963e8a9f5862b27bca370df091a7",
+    "ovstage>=0.1.1",
+    "openai==3.7.0",
+    "numpy==2.2.6",
+    "pyarrow==25.0.1",
+    "imageio-ffmpeg==0.8.2",
+    "real2sim-submission-example @ https://github.com/momentum-research-labs/real2sim-submission-example/archive/539032da19d42e1ff77886a7f61100843ae4e4f9.tar.gz",
+]
+
+[tool.real2sim]
+pipeline = "robosimstudio_harness.pipeline:RoboSimStudioPipeline"
+base = "robosimstudio-python3.12"
+timeout_seconds = 7200
+network = true
+secrets = ["OPENAI_API_KEY"]
+
+[tool.real2sim.compute]
+gpu = true
+gpu_memory_gb = 24
+graphics = true
