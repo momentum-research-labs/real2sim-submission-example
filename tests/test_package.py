@@ -4,12 +4,13 @@ import io
 import json
 import shutil
 import stat
+import subprocess
 import unittest
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from submissions.bases import BASES, INSTALL
+from submissions.bases import BASES, INSTALL, _apt
 from submissions.check import check_script
 from submissions.package import (
     LOCK,
@@ -235,3 +236,57 @@ class CheckTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AptSetupTest(unittest.TestCase):
+    """A base's setup against a stand-in ``apt-get`` that fails its first updates or installs."""
+
+    def run_setup(self, failing_updates: int, *, failing_installs: int = 0):
+        with TemporaryDirectory() as tmp:
+            bin_dir, calls = Path(tmp) / "bin", Path(tmp) / "calls"
+            bin_dir.mkdir()
+            fake = bin_dir / "apt-get"
+            fake.write_text(
+                "#!/bin/bash\n"
+                f"echo \"$*\" >> {calls}\n"
+                f"if [[ \" $* \" == *\" update \"* ]]; then\n"
+                f"  [ $(grep -c ' update' {calls}) -le {failing_updates} ] && exit 100\n"
+                "  exit 0\n"
+                "fi\n"
+                f"[ $(grep -c ' install' {calls}) -le {failing_installs} ] && exit 100\n"
+                "exit 0\n")
+            fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+            # No set -e, as with a runner that forgets it: the setup must still stop the script.
+            script = f"{_apt('python3', attempts=3, wait_seconds=0)}\necho after-setup\n"
+            done = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                  env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, check=False)
+            return done, calls.read_text().splitlines()
+
+    def test_a_failed_update_is_retried_then_the_packages_install(self):
+        done, calls = self.run_setup(failing_updates=2)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(sum(" update" in call for call in calls), 3)
+        self.assertTrue(calls[-1].endswith("python3"))
+        self.assertIn("retrying", done.stderr)
+        self.assertIn("after-setup", done.stdout)
+
+    def test_updates_that_keep_failing_stop_the_script_and_say_why(self):
+        done, calls = self.run_setup(failing_updates=99)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("apt-get update failed 3 times", done.stderr)
+        self.assertFalse(any("install" in call for call in calls))
+        self.assertNotIn("after-setup", done.stdout)
+
+    def test_a_failed_install_is_retried_after_a_fresh_update(self):
+        done, calls = self.run_setup(failing_updates=0, failing_installs=1)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([call.split()[2] for call in calls], ["update", "install", "update", "install"])
+        self.assertIn("apt-get install failed (attempt 1 of 3)", done.stderr)
+        self.assertIn("after-setup", done.stdout)
+
+    def test_installs_that_keep_failing_stop_the_script_and_say_why(self):
+        done, calls = self.run_setup(failing_updates=0, failing_installs=99)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("apt-get install failed 3 times", done.stderr)
+        self.assertEqual(sum(" install" in call for call in calls), 3)
+        self.assertNotIn("after-setup", done.stdout)

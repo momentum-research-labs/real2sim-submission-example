@@ -65,9 +65,35 @@ NVIDIA_MANIFESTS = (
 )
 
 
-def _apt(packages: str) -> str:
-    return ("apt-get update -qq && DEBIAN_FRONTEND=noninteractive "
-            f"apt-get install -y -qq --no-install-recommends {packages} > /dev/null")
+#: How many times a base's setup tries apt (update, then install) before it gives up, and the
+#: seconds between tries. An Ubuntu mirror part-way through a sync fails an update for a minute or
+#: two ("File has unexpected size … Mirror sync in progress?"), and one package that fails to
+#: download fails an install; either used to leave the job without python3 and fail it later, on a
+#: line that named neither apt nor the mirror.
+APT_ATTEMPTS = 5
+APT_WAIT_SECONDS = 20
+
+
+def _apt(packages: str, *, attempts: int = APT_ATTEMPTS, wait_seconds: int = APT_WAIT_SECONDS) -> str:
+    """Shell that installs ``packages`` with apt. Each try runs ``apt-get update`` and then the
+    install, so a retried install reads fresh package lists. If every try fails, the script ends
+    with a message naming the step that failed last, whether or not it runs under ``set -e``
+    (which an ``a && b`` list would slip past)."""
+    return (
+        f"for attempt in $(seq 1 {attempts}); do\n"
+        "  step=update\n"
+        "  if apt-get -o Acquire::Retries=3 update -qq; then\n"
+        "    step=install\n"
+        "    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq "
+        f"--no-install-recommends {packages} > /dev/null && break\n"
+        "  fi\n"
+        f"  if [ \"$attempt\" -eq {attempts} ]; then\n"
+        f"    echo \"apt-get $step failed {attempts} times; the base's packages are not installed\" >&2\n"
+        "    exit 1\n"
+        "  fi\n"
+        f"  echo \"apt-get $step failed (attempt $attempt of {attempts}); retrying in {wait_seconds} s\" >&2\n"
+        f"  sleep {wait_seconds}\n"
+        "done")
 
 
 @dataclass(frozen=True)
