@@ -10,6 +10,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,6 +22,8 @@ WITHHELD_ENV = ("OPENAI_API_KEY",)
 CTL_TIMEOUT_S = 950.0
 #: Seconds ``quit`` may take before the server is stopped by its process group.
 QUIT_TIMEOUT_S = 60.0
+#: Seconds to wait for the server's processes to exit after each signal.
+STOP_WAIT_S = 30.0
 
 #: Runs one ``ctl`` command: its arguments and a timeout in, its exit code (None when it timed out)
 #: and what it printed out.
@@ -44,12 +47,31 @@ def run_ctl(args: list[str], output_dir: Path, timeout_s: float) -> tuple[int | 
 
 
 def stop(ctl: RunCtl, output_dir: Path, progress: Callable[[str], None]) -> None:
-    """``ctl quit``; if the page does not answer, stop the server's process group."""
+    """``ctl quit``; if the page does not answer, stop the server's process group (``ctl up``
+    starts the server in a session of its own, so its pid is the group's), and wait for it to go."""
     code, _ = ctl(["quit"], QUIT_TIMEOUT_S)
     progress(f"live page: ctl quit exited {code}")
     if code in (0, 2):  # stopped, or there was no page
         return
     try:
-        os.killpg(int((Path(output_dir) / RUN / "serve.pid").read_text().strip()), signal.SIGTERM)
+        group = int((Path(output_dir) / RUN / "serve.pid").read_text().strip())
     except (OSError, ValueError):
-        pass
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if not _signal(group, sig):
+            return
+        deadline = time.monotonic() + STOP_WAIT_S
+        while time.monotonic() < deadline:
+            if not _signal(group, 0):
+                return
+            time.sleep(0.5)
+    progress(f"live page: process group {group} did not exit")
+
+
+def _signal(group: int, sig: int) -> bool:
+    """Send ``sig`` to the process group; False when it no longer exists."""
+    try:
+        os.killpg(group, sig)
+    except OSError:  # ProcessLookupError when it has gone
+        return False
+    return True

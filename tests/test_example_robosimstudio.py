@@ -3,10 +3,13 @@ the check on the page, the renderer default and the scripted run."""
 import importlib
 import io
 import json
+import os
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 import types
 import unittest
@@ -24,7 +27,8 @@ from submissions.harness.tools import BUILD_LOG
 
 from robosimstudio_harness.pipeline import RENDERER_ENV, RoboSimStudioPipeline, starter_scene
 from robosimstudio_harness.scripted import ScriptedRoboSimStudioPipeline, scripted_scene, scripted_steps
-from robosimstudio_harness.tools import PROBE_ON_PAGE, RoboSimStudioTools
+from robosimstudio_harness import live_page
+from robosimstudio_harness.tools import MAX_PAGE_RESTARTS, PROBE_ON_PAGE, RoboSimStudioTools
 
 #: A scene.py the check accepts, opened through the fake RoboSimStudio beside it.
 PASSING_SCENE = "from stand_in_rss import Sim\nsim = Sim()\nJOINTS = ['shoulder', 'elbow']\n"
@@ -264,6 +268,148 @@ class RoboSimStudioTest(unittest.TestCase):
         with self.assertRaisesRegex(ScriptedStepFailed, "the live page did not start: ctl up exited 1"):
             pipeline.build(self.inputs, self.out)
         self.assertEqual([c[0] for c in pipeline.ctl.calls], ["up", "quit"])
+
+
+#: What RoboSimStudio's page printed once its process hit a GPU fault (job-18fd9c21158e).
+GPU_FAULT = ("error: RuntimeError: Failed to synchronize event on device cuda:0: Warp CUDA error 700: "
+             "an illegal memory access was encountered\n")
+NO_PAGE = "ctl: no server at run/ctl.sock\nstart one with: python -m robosimstudio_real2sim_agent up\n"
+
+
+class BreaksOnce(FakeCtl):
+    """A page whose process breaks at the first ``snapshot``, and works again once restarted."""
+
+    def __call__(self, args, timeout_s):
+        if args[0] == "snapshot" and not any(c[0] == "snapshot" for c in self.calls):
+            self.calls.append(list(args))
+            return 1, GPU_FAULT
+        return super().__call__(args, timeout_s)
+
+
+class PageRestartTest(unittest.TestCase):
+    def setUp(self):
+        forget_stand_in(self)
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.inputs = PipelineInput(episode=arm_episode(self.tmp / "episode"),
+                                    robot_urdf=write_robot(self.tmp / "robot"))
+        self.out = self.tmp / "out"
+        self.out.mkdir()
+        (self.out / "ref").mkdir()
+        self.restarts: list[str] = []
+
+    def tools(self, ctl):
+        def restart():
+            self.restarts.append("restart")
+            return 0, "page: http://localhost:8080\n"
+        return RoboSimStudioTools(self.out, read_episode(self.inputs.episode), ctl, restart)
+
+    def test_a_gpu_fault_restarts_the_page_and_tells_the_model_about_the_contact_buffers(self):
+        tools = self.tools(lambda args, timeout_s: (1, GPU_FAULT))
+        result, _ = tools.call("ctl", {"args": ["snapshot"]})
+        self.assertEqual(self.restarts, ["restart"])
+        self.assertIn("restarted (restart 1 of 3): ctl up exited 0. Your files are unchanged", result["page"])
+        self.assertIn("nconmax=4096, njmax=4096", result["page"])
+
+    def test_a_page_that_has_gone_is_restarted_from_the_check_without_the_buffer_advice(self):
+        tools = self.tools(lambda args, timeout_s: (2, NO_PAGE))
+        result, _ = tools.call("check_scene", {})
+        self.assertEqual(self.restarts, ["restart"])
+        self.assertTrue(result["error"].startswith("the scene did not open: ctl: no server at"))
+        self.assertIn("restart 1 of 3", result["error"])
+        self.assertNotIn("nconmax", result["error"])
+
+    def test_a_fault_in_the_check_restarts_the_page_after_the_reset(self):
+        calls = []
+
+        def ctl(args, timeout_s):
+            calls.append(args[0])
+            return (0, "seconds: 0.1\n") if args[0] == "reload" else (1, GPU_FAULT)
+
+        tools = self.tools(ctl)
+        tools.restart_page = lambda: (calls.append("restart"), (0, ""))[1]
+        result, _ = tools.call("check_scene", {})
+        self.assertEqual(calls, ["reload", "eval", "reset", "restart"])
+        self.assertIn("the check could not run on the live page", result["error"])
+        self.assertIn("nconmax", result["error"])
+
+    def test_the_page_is_restarted_at_most_three_times_in_a_build(self):
+        tools = self.tools(lambda args, timeout_s: (1, GPU_FAULT))
+        pages = [tools.call("ctl", {"args": ["status"]})[0]["page"] for _ in range(MAX_PAGE_RESTARTS + 2)]
+        self.assertEqual(len(self.restarts), MAX_PAGE_RESTARTS)
+        self.assertIn("restart 3 of 3", pages[2])
+        self.assertIn("is not restarted again", pages[3])
+        self.assertEqual(pages[3], pages[4])
+
+    def test_output_that_only_mentions_a_cuda_error_does_not_restart_the_page(self):
+        source = "raise RuntimeError('Warp CUDA error 700: an illegal memory access')\n"
+        failing = "Traceback (most recent call last):\nNameError: name 'rss' is not defined\n"
+        tools = self.tools(lambda args, timeout_s: (0, source) if args[0] == "eval" else (1, failing))
+        for args in (["eval", "print(source)"], ["status"]):
+            result, _ = tools.call("ctl", {"args": args})
+            self.assertNotIn("page", result, args)
+        self.assertEqual(self.restarts, [])
+
+    def test_the_pipeline_restarts_a_broken_page_and_the_build_goes_on(self):
+        class BreaksOnThePage(OnThePage):
+            def run_ctl(self, args, output_dir, timeout_s):
+                if self.ctl is None:
+                    self.ctl = BreaksOnce(Path(output_dir))
+                return self.ctl(args, timeout_s)
+
+        self.enterContext(mock.patch.dict("os.environ"))
+        replies = Replies([call("ctl", "1", args=["snapshot", "--camera", "top"])],
+                          [call("write_file", "2", path="stand_in_rss.py", text=FAKE_ROBOSIMSTUDIO),
+                           call("write_file", "3", path="scene.py", text=PASSING_SCENE),
+                           call("finish", "4")])
+        (self.out / "ref").rmdir()
+        pipeline = BreaksOnThePage(replies)
+
+        pipeline.build(self.inputs, self.out)
+
+        up = ["up", "--scene", str(self.out / "scene.py"), "--hold"]
+        self.assertEqual(pipeline.ctl.calls, [up, ["snapshot", "--camera", "top"], ["quit"], up,
+                                              ["reload"], ["eval", PROBE_ON_PAGE], ["reset"], ["quit"]])
+        self.assertIn("live page: restarted, ctl up exited 0", pipeline.lines)
+        results = outputs(replies.payload)
+        self.assertIn("restart 1 of 3", results["1"]["page"])
+        self.assertTrue(results["4"]["ok"])
+        self.assertIn("the harness restarts it, up to\n  3 times", replies.payload["instructions"])
+
+
+class StopTest(unittest.TestCase):
+    """``live_page.stop`` on a page that does not answer ``quit``: its process group is stopped."""
+
+    def setUp(self):
+        self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.out / "run").mkdir()
+        self.lines: list[str] = []
+
+    def server(self, code: str) -> subprocess.Popen:
+        proc = subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        (self.out / "run" / "serve.pid").write_text(str(proc.pid))
+        time.sleep(0.3)  # let it install its handlers
+        return proc
+
+    def unanswered(self, args, timeout_s):
+        return None, "ctl quit did not finish"
+
+    def test_a_server_that_does_not_answer_quit_is_stopped_and_waited_for(self):
+        proc = self.server("import time; time.sleep(60)")
+        live_page.stop(self.unanswered, self.out, self.lines.append)
+        self.assertEqual(proc.wait(timeout=5), -signal.SIGTERM)
+
+    def test_a_server_that_ignores_sigterm_is_killed(self):
+        proc = self.server("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)")
+        with mock.patch.object(live_page, "STOP_WAIT_S", 0.5):
+            live_page.stop(self.unanswered, self.out, self.lines.append)
+        self.assertEqual(proc.wait(timeout=5), -signal.SIGKILL)
+
+    def test_a_page_that_quits_is_not_signalled(self):
+        with mock.patch.object(os, "killpg") as killpg:
+            live_page.stop(lambda args, timeout_s: (0, ""), self.out, self.lines.append)
+        killpg.assert_not_called()
+        self.assertEqual(self.lines, ["live page: ctl quit exited 0"])
 
 
 #: A passing scene.py whose ``sim.render``, where RoboSimStudio chooses its renderer, writes down the
